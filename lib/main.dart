@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import 'package:go_router/go_router.dart';
 import 'firebase_options.dart';
 import 'order_screen.dart';
 import 'admin_screen.dart';
+import 'admin_gate.dart';
+import 'menu_manager.dart';
 import 'qr_screen.dart';
-import 'package:flutter/foundation.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -24,8 +26,15 @@ final _router = GoRouter(
       builder: (context, state) =>
           OrderScreen(tableNumber: state.uri.queryParameters['table'] ?? '1'),
     ),
-    GoRoute(path: '/admin', builder: (_, __) => const AdminScreen()),
-    GoRoute(path: '/qr', builder: (_, __) => const QrScreen()),
+    GoRoute(
+      path: '/admin',
+      builder: (_, _) => const AdminGate(child: AdminScreen()),
+    ),
+    GoRoute(
+      path: '/menu',
+      builder: (_, _) => const AdminGate(child: MenuManagerScreen()),
+    ),
+    GoRoute(path: '/qr', builder: (_, _) => const QrScreen()),
   ],
 );
 
