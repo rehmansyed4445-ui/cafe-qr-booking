@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/foundation.dart';
 import 'package:go_router/go_router.dart';
 import 'firebase_options.dart';
+import 'theme.dart';
+import 'session.dart';
+import 'chime.dart';
 import 'order_screen.dart';
+import 'orders_screen.dart';
+import 'order_detail_screen.dart';
 import 'admin_screen.dart';
 import 'admin_gate.dart';
 import 'menu_manager.dart';
@@ -23,17 +28,30 @@ final _router = GoRouter(
   routes: [
     GoRoute(
       path: '/',
-      builder: (context, state) =>
-          OrderScreen(tableNumber: state.uri.queryParameters['table'] ?? '1'),
+      builder: (context, state) {
+        TableSession.adopt(state.uri.queryParameters['table']);
+        return const OrderScreen();
+      },
     ),
     GoRoute(
-      path: '/admin',
-      builder: (_, _) => const AdminGate(child: AdminScreen()),
+      path: '/orders',
+      builder: (context, state) {
+        TableSession.adopt(state.uri.queryParameters['table']);
+        return const OrdersScreen();
+      },
     ),
     GoRoute(
-      path: '/menu',
-      builder: (_, _) => const AdminGate(child: MenuManagerScreen()),
+      path: '/order/:id',
+      builder: (context, state) {
+        TableSession.adopt(state.uri.queryParameters['table']);
+        return OrderDetailScreen(id: state.pathParameters['id']!);
+      },
     ),
+    GoRoute(
+        path: '/admin', builder: (_, _) => const AdminGate(child: AdminScreen())),
+    GoRoute(
+        path: '/menu',
+        builder: (_, _) => const AdminGate(child: MenuManagerScreen())),
     GoRoute(path: '/qr', builder: (_, _) => const QrScreen()),
   ],
 );
@@ -44,13 +62,14 @@ class CafeApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp.router(
-      title: 'Cafe QR Ordering',
+      title: cafeName,
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.brown),
-        useMaterial3: true,
-      ),
+      theme: buildTheme(),
       routerConfig: _router,
+      builder: (context, child) => Listener(
+        onPointerDown: (_) => unlockAudio(),
+        child: child ?? const SizedBox.shrink(),
+      ),
     );
   }
 }
