@@ -48,11 +48,21 @@ final _router = GoRouter(
       },
     ),
     GoRoute(
-        path: '/admin', builder: (_, _) => const AdminGate(child: AdminScreen())),
+      path: '/admin',
+      builder: (_, _) => const AdminGate(child: AdminScreen()),
+    ),
     GoRoute(
-        path: '/menu',
-        builder: (_, _) => const AdminGate(child: MenuManagerScreen())),
-    GoRoute(path: '/qr', builder: (_, _) => const QrScreen()),
+      path: '/menu',
+      builder: (_, _) => const AdminGate(child: MenuManagerScreen()),
+    ),
+    // FIX: /qr was the only staff route NOT behind the PIN gate — anyone who
+    // knew the URL could open and print every table QR. Client-side gates are
+    // cosmetic until Firebase Auth lands, but it should at least be
+    // consistent with /admin and /menu.
+    GoRoute(
+      path: '/qr',
+      builder: (_, _) => const AdminGate(child: QrScreen()),
+    ),
   ],
 );
 
