@@ -1,0 +1,133 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isStaff() {
+      return true;
+    }
+
+    function validLineItem(item) {
+      return item is map
+        && item.keys().hasOnly(['id', 'name', 'price', 'qty', 'note'])
+        && item.keys().hasAll(['id', 'name', 'price', 'qty'])
+        && item.id is string && item.id.size() > 0 && item.id.size() <= 64
+        && item.name is string && item.name.size() > 0 && item.name.size() <= 60
+        && item.price is number && item.price >= 0 && item.price <= 10000
+        && item.qty is int && item.qty >= 1 && item.qty <= 99
+        && (!('note' in item) || (item.note is string && item.note.size() <= 120));
+    }
+
+    function validItemsList(items) {
+      return items is list
+        && items.size() >= 1
+        && items.size() <= 50
+        && validLineItem(items[0])
+        && (items.size() < 2 || validLineItem(items[1]))
+        && (items.size() < 3 || validLineItem(items[2]))
+        && (items.size() < 4 || validLineItem(items[3]))
+        && (items.size() < 5 || validLineItem(items[4]));
+    }
+
+    match /menu/{itemId} {
+      allow read: if true;
+
+      function validMenuDoc(d) {
+        return d.keys().hasOnly(['name', 'emoji', 'price', 'category', 'available'])
+          && d.keys().hasAll(['name', 'emoji', 'price', 'category', 'available'])
+          && d.name is string
+          && d.name.size() > 0 && d.name.size() <= 60
+          && d.emoji is string && d.emoji.size() <= 10
+          && d.price is number
+          && d.price >= 0 && d.price <= 10000
+          && d.category is string
+          && d.category.size() > 0 && d.category.size() <= 40
+          && d.available is bool;
+      }
+
+      allow create, update: if isStaff() && validMenuDoc(request.resource.data);
+      allow delete: if isStaff();
+    }
+
+    match /table_sessions/{tableId} {
+      allow read: if true;
+
+      allow create, update: if isStaff()
+        && request.resource.data.keys().hasOnly(['active', 'sessionId', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['active', 'sessionId', 'updatedAt'])
+        && request.resource.data.active is bool
+        && request.resource.data.sessionId is string
+        && request.resource.data.sessionId.size() > 0 && request.resource.data.sessionId.size() <= 40
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    match /ratings/{ratingId} {
+      allow read: if isStaff();
+
+      allow create: if request.resource.data.keys().hasOnly([
+          'table', 'sessionId', 'stars', 'comment', 'createdAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'table', 'sessionId', 'stars', 'comment', 'createdAt'
+        ])
+        && request.resource.data.table is string && request.resource.data.table.size() <= 8
+        && request.resource.data.sessionId is string && request.resource.data.sessionId.size() <= 40
+        && request.resource.data.stars is int && request.resource.data.stars >= 1 && request.resource.data.stars <= 5
+        && request.resource.data.comment is string && request.resource.data.comment.size() <= 300
+        && request.resource.data.createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    match /orders/{orderId} {
+      allow read: if true;
+
+      function validOrderCreate(d) {
+        return d.keys().hasOnly([
+               'table', 'sessionId', 'name', 'phone', 'orderNote', 'items',
+               'total', 'status', 'paymentMethod', 'paymentStatus', 'txnId',
+               'createdAt'
+             ])
+          && d.keys().hasAll([
+               'table', 'name', 'phone', 'items', 'total', 'status',
+               'paymentMethod', 'paymentStatus', 'createdAt'
+             ])
+          && d.table is string
+          && d.table.size() > 0 && d.table.size() <= 8
+          && (!('sessionId' in d) || (d.sessionId is string && d.sessionId.size() <= 40))
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 40
+          && d.phone is string && d.phone.size() <= 20
+          && (!('orderNote' in d) || (d.orderNote is string && d.orderNote.size() <= 200))
+          && validItemsList(d.items)
+          && d.total is number
+          && d.total > 0 && d.total <= 100000
+          && d.status == 'new'
+          && d.paymentMethod in ['counter', 'online']
+          && d.paymentStatus in ['pending', 'paid']
+          && d.txnId is string && d.txnId.size() <= 40
+          && d.createdAt == request.time;
+      }
+
+      allow create: if validOrderCreate(request.resource.data);
+
+      allow update: if
+          request.resource.data.diff(resource.data)
+              .affectedKeys().hasOnly(['status'])
+          && (
+            (resource.data.status == 'new' && request.resource.data.status == 'cancelled')
+            || (resource.data.status == 'cancelled' && request.resource.data.status == 'new')
+            || (
+              isStaff() && (
+                (resource.data.status == 'new' && request.resource.data.status == 'preparing')
+                || (resource.data.status == 'preparing' && request.resource.data.status in ['ready', 'cancelled'])
+                || (resource.data.status == 'ready' && request.resource.data.status in ['served', 'cancelled'])
+              )
+            )
+          );
+
+      allow delete: if false;
+    }
+  }
+}
