@@ -3,6 +3,8 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // DEMO: static client PIN, no Auth token. Restore to
+    // return request.auth != null;  when you re-add Firebase Auth.
     function isStaff() {
       return true;
     }
@@ -18,17 +20,26 @@ service cloud.firestore {
         && (!('note' in item) || (item.note is string && item.note.size() <= 120));
     }
 
+    // Rules can't loop, so we unroll validation for the first 10 line items.
+    // Items 11..50 are size-capped but shape-unchecked here — a Cloud Function
+    // must re-price the FULL list against /menu before real payments go live.
     function validItemsList(items) {
       return items is list
         && items.size() >= 1
         && items.size() <= 50
         && validLineItem(items[0])
-        && (items.size() < 2 || validLineItem(items[1]))
-        && (items.size() < 3 || validLineItem(items[2]))
-        && (items.size() < 4 || validLineItem(items[3]))
-        && (items.size() < 5 || validLineItem(items[4]));
+        && (items.size() < 2  || validLineItem(items[1]))
+        && (items.size() < 3  || validLineItem(items[2]))
+        && (items.size() < 4  || validLineItem(items[3]))
+        && (items.size() < 5  || validLineItem(items[4]))
+        && (items.size() < 6  || validLineItem(items[5]))
+        && (items.size() < 7  || validLineItem(items[6]))
+        && (items.size() < 8  || validLineItem(items[7]))
+        && (items.size() < 9  || validLineItem(items[8]))
+        && (items.size() < 10 || validLineItem(items[9]));
     }
 
+    // ---------------- menu ----------------
     match /menu/{itemId} {
       allow read: if true;
 
@@ -49,6 +60,7 @@ service cloud.firestore {
       allow delete: if isStaff();
     }
 
+    // ---------------- table_sessions ----------------
     match /table_sessions/{tableId} {
       allow read: if true;
 
@@ -63,6 +75,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // ---------------- ratings ----------------
     match /ratings/{ratingId} {
       allow read: if isStaff();
 
@@ -81,7 +94,10 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // ---------------- orders ----------------
     match /orders/{orderId} {
+      // DEMO: public read so the customer queries work without Auth.
+      // Post-demo: lock to the owning session / staff claim.
       allow read: if true;
 
       function validOrderCreate(d) {
@@ -106,15 +122,32 @@ service cloud.firestore {
           && d.status == 'new'
           && d.paymentMethod in ['counter', 'online']
           && d.paymentStatus in ['pending', 'paid']
-          && d.txnId is string && d.txnId.size() <= 40
+          // FIX: was `d.txnId is string` unconditionally — a doc WITHOUT txnId
+          // errored the rule instead of passing the "optional" branch.
+          && (!('txnId' in d) || (d.txnId is string && d.txnId.size() <= 40))
           && d.createdAt == request.time;
       }
 
       allow create: if validOrderCreate(request.resource.data);
 
+      // NEW: a status write may also carry its lifecycle timestamp:
+      //   served    -> servedAt   == request.time
+      //   cancelled -> cancelledAt == request.time
+      //   UNDO      -> cancelledAt REMOVED (FieldValue.delete())
+      // stampOk passes when the field is untouched, removed, or set to now —
+      // so old timestamps riding along on unrelated updates never block.
+      function stampOk(field) {
+        return !(field in request.resource.data.diff(resource.data).affectedKeys())
+            || !(field in request.resource.data)
+            || request.resource.data[field] == request.time;
+      }
+
       allow update: if
+        (
           request.resource.data.diff(resource.data)
-              .affectedKeys().hasOnly(['status'])
+              .affectedKeys().hasOnly(['status', 'servedAt', 'cancelledAt'])
+          && stampOk('servedAt')
+          && stampOk('cancelledAt')
           && (
             (resource.data.status == 'new' && request.resource.data.status == 'cancelled')
             || (resource.data.status == 'cancelled' && request.resource.data.status == 'new')
@@ -125,7 +158,15 @@ service cloud.firestore {
                 || (resource.data.status == 'ready' && request.resource.data.status in ['served', 'cancelled'])
               )
             )
-          );
+          )
+        )
+        || (
+          isStaff()
+          && request.resource.data.diff(resource.data)
+              .affectedKeys().hasOnly(['paymentStatus'])
+          && resource.data.paymentStatus == 'pending'
+          && request.resource.data.paymentStatus == 'paid'
+        );
 
       allow delete: if false;
     }

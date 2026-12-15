@@ -111,7 +111,8 @@ class _SoundToggleState extends State<SoundToggle> {
         color: widget.onDark ? Colors.white : (on ? espresso : softGrey),
       ),
       onPressed: () {
-        setState(() => TableSession.soundOn = !on);
+        // Persisted: a muted kitchen stays muted after refresh.
+        setState(() => TableSession.setSound(!on));
         if (TableSession.soundOn) {
           unlockAudio();
           playAddTick();

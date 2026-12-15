@@ -11,6 +11,7 @@ import 'rating_prompt.dart';
 import 'session.dart';
 import 'table_session_service.dart';
 import 'theme.dart';
+import 'package:flutter/services.dart';
 
 class OrderScreen extends StatefulWidget {
   final String? initialTable;
@@ -310,7 +311,6 @@ class _OrderScreenState extends State<OrderScreen> {
             ? rawData
             : <String, dynamic>{};
         final serverActive = docData['active'] == true;
-        final serverSessionId = docData['sessionId'] as String?;
 
         if (!TableSession.hasActiveQrSession || !serverActive) {
           return _outsideSessionGuard(
@@ -320,13 +320,6 @@ class _OrderScreenState extends State<OrderScreen> {
                 : 'Table ${TableSession.table} does not currently have an active dine-in session.',
           );
         }
-
-        if (serverSessionId != null && serverSessionId.isNotEmpty) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) TableSession.setActiveSessionId(serverSessionId);
-          });
-        }
-
         if (_justPlaced) return _success();
 
         return Scaffold(
@@ -535,127 +528,133 @@ class _OrderScreenState extends State<OrderScreen> {
     final items = ((d['items'] as List?) ?? [])
         .map((e) => '${e['qty']}× ${e['name']}')
         .join('  ·  ');
-
     return Card(
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
         onTap: () => context.go('/order/${doc.id}'),
         child: Padding(
           padding: const EdgeInsets.all(12),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                width: 4,
-                decoration: BoxDecoration(
-                  color: statusColor(status),
-                  borderRadius: BorderRadius.circular(2),
+          // FIX (B7): the stripe Container had width but no height; under
+          // CrossAxisAlignment.start + unbounded height it collapsed to 0px.
+          // IntrinsicHeight + stretch sizes it to the card's content height.
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  width: 4,
+                  decoration: BoxDecoration(
+                    color: statusColor(status),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Text(
-                          '#${shortRef(doc.id)}',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w800,
-                            color: terracotta,
-                            letterSpacing: 0.5,
-                          ),
-                        ),
-                        const Spacer(),
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: statusColor(status),
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          statusLabel(status),
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 12,
-                            color: statusColor(status),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        const Icon(
-                          Icons.chevron_right_rounded,
-                          size: 18,
-                          color: softGrey,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(items, style: Theme.of(context).textTheme.bodyMedium),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        for (int i = 0; i < 3; i++)
-                          Expanded(
-                            child: Container(
-                              height: 5,
-                              margin: EdgeInsets.only(right: i < 2 ? 4 : 0),
-                              decoration: BoxDecoration(
-                                color: i <= idx
-                                    ? statusColor(status)
-                                    : hairline,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            '#${shortRef(doc.id)}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              color: terracotta,
+                              letterSpacing: 0.5,
                             ),
                           ),
-                      ],
-                    ),
-                  ],
+                          const Spacer(),
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: statusColor(status),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            statusLabel(status),
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12,
+                              color: statusColor(status),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(
+                            Icons.chevron_right_rounded,
+                            size: 18,
+                            color: softGrey,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        items,
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          for (int i = 0; i < 3; i++)
+                            Expanded(
+                              child: Container(
+                                height: 5,
+                                margin: EdgeInsets.only(right: i < 2 ? 4 : 0),
+                                decoration: BoxDecoration(
+                                  color: i <= idx
+                                      ? statusColor(status)
+                                      : hairline,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _menuNotice(String text) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(24),
-      child: Text(
-        text,
-        textAlign: TextAlign.center,
-        style: const TextStyle(color: softGrey, fontWeight: FontWeight.w600),
-      ),
-    ),
-  );
-
   Widget _menu() {
     return StreamBuilder<QuerySnapshot>(
       stream: _menuStreamCached,
       builder: (context, snap) {
-        if (snap.hasError) {
-          return _menuNotice('Menu error: ${snap.error}');
-        }
-        if (!snap.hasData) {
-          return _menuNotice('Loading menu… (${snap.connectionState})');
-        }
+        Widget notice(String t) => Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              t,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: softGrey,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        );
+
+        if (snap.hasError) return notice('Menu error: ${snap.error}');
+        if (!snap.hasData) return notice('Loading menu…');
 
         List<MenuItem> all;
         try {
-          all = snap.data!.docs.map((d) => MenuItem.fromDoc(d)).toList();
+          all = snap.data!.docs.map(MenuItem.fromDoc).toList();
         } catch (e) {
-          return _menuNotice('Bad menu document: $e');
+          return notice('Bad menu document: $e');
         }
         Cart.instance.catalog = {for (final m in all) m.id: m};
 
         final available = all.where((m) => m.available).toList();
         if (available.isEmpty) {
-          return _menuNotice(
+          return notice(
             'Menu is being prepared.\nPlease check back in a moment.',
           );
         }
@@ -669,6 +668,11 @@ class _OrderScreenState extends State<OrderScreen> {
         }).toList();
 
         final categories = ['All', ...available.map((m) => m.category).toSet()];
+        // FIX: if the last item in the selected category sold out, the chip
+        // vanished but the filter stayed — an unexplained empty menu.
+        if (_category != 'All' && !categories.contains(_category)) {
+          _category = 'All';
+        }
         return ListView(
           padding: const EdgeInsets.only(bottom: 24),
           children: [
@@ -690,7 +694,7 @@ class _OrderScreenState extends State<OrderScreen> {
                 ],
               ),
             ),
-            if (items.isEmpty) _menuNotice('Nothing matches your search.'),
+            if (items.isEmpty) notice('Nothing matches your search.'),
             for (final m in items) _itemCard(m),
           ],
         );
@@ -730,7 +734,7 @@ class _OrderScreenState extends State<OrderScreen> {
         child: Row(
           children: [
             _emojiTile(m.emoji, 52),
-            const SizedBox(width: 14),
+            const SizedBox(width: 28),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1083,15 +1087,25 @@ class _ReviewSheetState extends State<_ReviewSheet> {
 
   void _submit() {
     final name = _name.text.trim();
-    final phone = _phone.text.trim();
     if (name.isEmpty) {
-      setState(() => _err = 'Please tell us your name so we can call it out.');
+      setState(() => _err = 'Enter your name.');
       return;
     }
-    if (phone.isNotEmpty && phone.replaceAll(RegExp(r'\D'), '').length < 7) {
-      setState(() => _err = 'That phone number looks too short.');
-      return;
+
+    // Optional field: empty is allowed. If present it MUST normalize to a
+    // valid 10-digit Indian mobile; we store the CLEAN 10 digits so the
+    // kitchen ticket (and later WhatsApp) get a canonical value.
+    final rawPhone = _phone.text.trim();
+    String phone = '';
+    if (rawPhone.isNotEmpty) {
+      final norm = normalizeIndianPhone(rawPhone);
+      if (norm == null) {
+        setState(() => _err = 'Enter a valid 10-digit Indian mobile number.');
+        return;
+      }
+      phone = norm;
     }
+
     Navigator.pop(context);
     widget.onConfirm(name, phone, _orderNote.text.trim(), _method);
   }
@@ -1249,18 +1263,28 @@ class _ReviewSheetState extends State<_ReviewSheet> {
             TextField(
               controller: _name,
               textCapitalization: TextCapitalization.words,
+              maxLength: 40,
               decoration: const InputDecoration(
                 labelText: 'Your name *',
                 hintText: 'e.g. Ahmed',
+                counterText: '',
               ),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: _phone,
               keyboardType: TextInputType.phone,
+              maxLength: 16,
+              inputFormatters: [
+                // Permissive on purpose: a pasted "+91 98765 43210" must
+                // reach the normalizer. digitsOnly would strip the +91/spaces
+                // at keystroke and the normalizer's prefix logic never runs.
+                FilteringTextInputFormatter.allow(RegExp(r'[0-9+\-\(\)\s]')),
+              ],
               decoration: const InputDecoration(
                 labelText: 'Phone (optional)',
-                hintText: 'For a ready ping later',
+                hintText: 'e.g. 98765 43210',
+                counterText: '',
               ),
             ),
             const SizedBox(height: 10),
@@ -1297,6 +1321,16 @@ class _ReviewSheetState extends State<_ReviewSheet> {
                 ),
               ],
             ),
+
+            if (_method == 'online') ...[
+              const SizedBox(height: 6),
+              Text(
+                'Demo payment — no real charge.'
+                '${MockPaymentService.failNextPayment ? ' (next attempt will decline)' : ''}',
+                style: const TextStyle(fontSize: 11, color: softGrey),
+              ),
+            ],
+
             if (_err != null) ...[
               const SizedBox(height: 10),
               Text(
@@ -1348,6 +1382,24 @@ class _ReviewSheetState extends State<_ReviewSheet> {
     final selected = _method == value;
     return InkWell(
       onTap: () => setState(() => _method = value),
+      // DEMO CONTROL (presenter only): long-press "Pay now" to arm a
+      // one-shot decline, so you can show the failure path live.
+      onLongPress: value == 'online'
+          ? () {
+              MockPaymentService.failNextPayment =
+                  !MockPaymentService.failNextPayment;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    MockPaymentService.failNextPayment
+                        ? 'Demo: the next online payment will DECLINE.'
+                        : 'Demo: online payment will succeed.',
+                  ),
+                ),
+              );
+              setState(() {});
+            }
+          : null,
       borderRadius: BorderRadius.circular(14),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
@@ -1374,4 +1426,20 @@ class _ReviewSheetState extends State<_ReviewSheet> {
       ),
     );
   }
+}
+
+/// Returns a normalized 10-digit Indian mobile (e.g. "9876543210"), or null
+/// if the input isn't a valid Indian mobile. Strips +91 / 91 / leading 0 and
+/// spaces/dashes/parens so a pasted contact value still validates.
+String? normalizeIndianPhone(String raw) {
+  var digits = raw.replaceAll(RegExp(r'[\s\-\(\)]'), '');
+  if (digits.startsWith('+91')) {
+    digits = digits.substring(3);
+  } else if (digits.startsWith('91') && digits.length == 12) {
+    digits = digits.substring(2);
+  } else if (digits.startsWith('0') && digits.length == 11) {
+    digits = digits.substring(1);
+  }
+  if (!RegExp(r'^[6-9]\d{9}$').hasMatch(digits)) return null;
+  return digits;
 }

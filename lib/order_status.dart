@@ -35,6 +35,6 @@ int statusIndex(String s) => switch (s) {
 String shortRef(String id) =>
     (id.length <= 6 ? id : id.substring(0, 6)).toUpperCase();
 
-String money(num v) => '\$${v.toStringAsFixed(2)}';
+String money(num v) => '₹${v.toStringAsFixed(2)}';
 String fmtTime(DateTime t) =>
     '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';

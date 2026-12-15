@@ -21,41 +21,83 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   bool _primed = false;
 
   Future<void> _cancel(DocumentReference ref) async {
-    await ref.update({'status': 'cancelled'});
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref.update({
+        'status': 'cancelled',
+        'cancelledAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text('Could not cancel: $e')));
+      return;
+    }
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    messenger.showSnackBar(
       SnackBar(
         content: const Text('Order cancelled.'),
         action: SnackBarAction(
           label: 'UNDO',
-          onPressed: () => ref.update({'status': 'new'}),
+          onPressed: () async {
+            try {
+              // Rules allow cancelled→new with cancelledAt REMOVED.
+              await ref.update({
+                'status': 'new',
+                'cancelledAt': FieldValue.delete(),
+              });
+            } catch (e) {
+              if (!mounted) return;
+              messenger.showSnackBar(
+                SnackBar(content: Text('Undo failed: $e')),
+              );
+            }
+          },
         ),
       ),
     );
   }
 
   Future<void> _orderAgain(Map<String, dynamic> d) async {
+    final messenger = ScaffoldMessenger.of(context);
     if (Cart.instance.catalog.isEmpty) {
-      final snap = await FirebaseFirestore.instance.collection('menu').get();
-      Cart.instance.catalog = {
-        for (final doc in snap.docs) doc.id: MenuItem.fromDoc(doc),
-      };
+      try {
+        final snap = await FirebaseFirestore.instance.collection('menu').get();
+        Cart.instance.catalog = {
+          for (final doc in snap.docs) doc.id: MenuItem.fromDoc(doc),
+        };
+      } catch (e) {
+        if (!mounted) return;
+        messenger.showSnackBar(
+          SnackBar(content: Text('Could not load the menu: $e')),
+        );
+        return;
+      }
     }
     final wanted = <String, int>{};
     var skipped = 0;
-    // Null-safe: an order doc with a missing items list must not crash here.
+    // FIX (B3): safe casts — one imported/hand-edited order doc must not
+    // red-screen this button. Duplicate ids accumulate instead of overwriting.
     for (final e in (d['items'] as List?) ?? []) {
-      final id = e['id'] as String;
-      final m = Cart.instance.catalog[id];
-      if (m == null || !m.available) {
+      final id = e is Map ? e['id'] as String? : null;
+      final qty = e is Map ? ((e['qty'] as num?)?.toInt() ?? 0) : 0;
+      final m = id == null ? null : Cart.instance.catalog[id];
+      if (m == null || !m.available || qty <= 0) {
         skipped++;
       } else {
-        wanted[id] = (e['qty'] as num).toInt();
+        wanted[id!] = (wanted[id] ?? 0) + qty; // addMany caps at 99
       }
     }
-    if (wanted.isNotEmpty) Cart.instance.addMany(wanted);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    if (wanted.isEmpty) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('None of those items are available right now.'),
+        ),
+      );
+      return; // stay here instead of dumping the user on an empty menu
+    }
+    Cart.instance.addMany(wanted);
+    messenger.showSnackBar(
       SnackBar(
         content: Text(
           skipped > 0
@@ -143,7 +185,12 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             // table from the order document itself — a no-op when it is
             // already correct.
             final orderTable = d['table'];
-            if (orderTable != null) TableSession.adopt(orderTable.toString());
+            // Only adopt on an actual change — adopt now writes sessionStorage,
+            // so don't do it on every snapshot of every rebuild.
+            if (orderTable != null &&
+                orderTable.toString() != TableSession.table) {
+              TableSession.adopt(orderTable.toString());
+            }
 
             if (_primed && _prev != 'ready' && status == 'ready') {
               playReadyChime();
@@ -154,6 +201,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             final created = (d['createdAt'] as Timestamp?)?.toDate();
             final idx = statusIndex(status);
             final items = (d['items'] as List?) ?? [];
+            final orderNote = (d['orderNote'] as String?)?.trim() ?? '';
 
             return Scrollbar(
               thumbVisibility: true,
@@ -274,11 +322,27 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                                   ),
                                   const SizedBox(width: 12),
                                   Expanded(
-                                    child: Text(
-                                      e['name'].toString(),
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          e['name'].toString(),
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        if (((e['note'] as String?)?.trim() ??
+                                                '')
+                                            .isNotEmpty)
+                                          Text(
+                                            'Note: ${e['note']}',
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              color: softGrey,
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                   ),
                                   Text(
@@ -294,6 +358,30 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                                 ],
                               ),
                             ),
+                          if (orderNote.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFF3E0),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: const Color(0xFFFFB74D),
+                                ),
+                              ),
+                              child: Text(
+                                '📝 $orderNote',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF9A3412),
+                                ),
+                              ),
+                            ),
+                          ],
                           const Divider(height: 20),
                           Row(
                             children: [

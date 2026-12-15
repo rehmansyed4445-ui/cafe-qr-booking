@@ -1,9 +1,17 @@
-// ===== FILE: lib\admin_gate.dart =====
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'web_storage.dart';
 
 class AdminSession {
-  static bool isUnlocked = false;
+  static const _k = 'onelife.staffUnlocked';
+
+  // FIX: static bool reset on every refresh — staff re-typed the PIN
+  // constantly. Per-tab storage survives F5; closing the tab re-locks.
+  // DEMO ONLY: the PIN is still client-side. Swap these three members for
+  // Firebase Auth custom-claim checks when Auth lands.
+  static bool get isUnlocked => TabStore.get(_k) == '1';
+  static void unlock() => TabStore.set(_k, '1');
+  static void lock() => TabStore.set(_k, '0');
 }
 
 class AdminGate extends StatefulWidget {
@@ -26,7 +34,7 @@ class _AdminGateState extends State<AdminGate> {
 
   void _unlock() {
     if (_pin.text == '1234') {
-      AdminSession.isUnlocked = true;
+      AdminSession.unlock();
       setState(() {});
     } else {
       setState(() => _error = 'Incorrect PIN.');
@@ -36,11 +44,9 @@ class _AdminGateState extends State<AdminGate> {
 
   @override
   Widget build(BuildContext context) {
-    // If unlocked, bypass the gate and show the protected child route
     if (AdminSession.isUnlocked) {
       return widget.child;
     }
-
     return Scaffold(
       appBar: AppBar(
         title: const Text('Staff Access'),
@@ -76,7 +82,6 @@ class _AdminGateState extends State<AdminGate> {
                     labelText: 'Enter PIN',
                     counterText: '',
                   ),
-                  // Keyboard shortcut: Pressing Enter submits the PIN
                   onSubmitted: (_) => _unlock(),
                 ),
                 if (_error != null) ...[

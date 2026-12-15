@@ -67,6 +67,25 @@ final _router = GoRouter(
       builder: (_, _) => const AdminGate(child: QrScreen()),
     ),
   ],
+  // FIX: a typo'd URL showed GoRouter's default error page mid-demo.
+  // Friendly recovery instead — one tap back to the menu.
+  errorBuilder: (context, state) => Scaffold(
+    body: Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('🧭', style: TextStyle(fontSize: 44)),
+          const SizedBox(height: 12),
+          const Text('That page does not exist.'),
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: () => context.go('/'),
+            child: const Text('Back to menu'),
+          ),
+        ],
+      ),
+    ),
+  ),
 );
 
 class CafeApp extends StatelessWidget {

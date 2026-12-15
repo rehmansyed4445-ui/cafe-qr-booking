@@ -10,7 +10,7 @@ const emojiTint = Color(0xFFF6EADD);
 const successTint = Color(0xFFE8F5E9);
 const hairline = Color(0x14000000);
 
-const cafeName = 'Brew & Co.';
+const cafeName = 'Onelife Cafe';
 const cafeTagline = 'Freshly brewed, served to your table.';
 
 ThemeData buildTheme() {

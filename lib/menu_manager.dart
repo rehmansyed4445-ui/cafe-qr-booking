@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:go_router/go_router.dart';
 import 'menu.dart';
+import 'order_status.dart';
+import 'theme.dart'; // espresso (edit button) — imports aren't transitive
 
 class MenuManagerScreen extends StatefulWidget {
   const MenuManagerScreen({super.key});
@@ -12,17 +14,24 @@ class MenuManagerScreen extends StatefulWidget {
 }
 
 class _MenuManagerScreenState extends State<MenuManagerScreen> {
-  // FIX (perf): created once per State — rebuilding used to resubscribe the
-  // menu listener on every tap (sold-out toggles flashed the whole list).
   late final Stream<QuerySnapshot> _menuStream = FirebaseFirestore.instance
       .collection('menu')
       .snapshots();
 
   bool _seeding = false;
-
-  // Latest category list, refreshed inside the stream builder so the FAB
-  // can hand it to the "Add item" sheet.
   List<String> _categories = const [];
+
+  // NEW (B9): every write goes through here — a denied rule or network blip
+  // shows a snackbar instead of a button that silently looks dead.
+  Future<void> _guarded(Future<void> Function() op, String label) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await op();
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text('$label failed: $e')));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -38,7 +47,7 @@ class _MenuManagerScreenState extends State<MenuManagerScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showAddSheet(context),
+        onPressed: () => _showItemSheet(),
         icon: const Icon(Icons.add),
         label: const Text('Add item'),
       ),
@@ -57,10 +66,7 @@ class _MenuManagerScreenState extends State<MenuManagerScreen> {
                 children: [
                   const Text('Menu is empty.'),
                   const SizedBox(height: 12),
-                  // FIX: no double-tap guard + random doc ids meant a quick
-                  // double-click seeded the 10-item default menu twice.
                   FilledButton(
-                    // Disable while seeding.
                     onPressed: _seeding ? null : _seed,
                     child: Text(_seeding ? 'Loading…' : 'Load default menu'),
                   ),
@@ -71,8 +77,6 @@ class _MenuManagerScreenState extends State<MenuManagerScreen> {
           final byId = {for (final d in docs) d.id: d};
           final items = docs.map(MenuItem.fromDoc).toList()
             ..sort((a, b) {
-              // Sort by category, then by name within a category — the old
-              // version left within-category order up to Firestore.
               final c = a.category.compareTo(b.category);
               return c != 0 ? c : a.name.compareTo(b.name);
             });
@@ -87,9 +91,7 @@ class _MenuManagerScreenState extends State<MenuManagerScreen> {
                 child: ListTile(
                   leading: Text(m.emoji, style: const TextStyle(fontSize: 28)),
                   title: Text(m.name),
-                  subtitle: Text(
-                    '${m.category} · \$${m.price.toStringAsFixed(2)}',
-                  ),
+                  subtitle: Text('${m.category} · ${money(m.price)}'),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -103,14 +105,26 @@ class _MenuManagerScreenState extends State<MenuManagerScreen> {
                               : Icons.remove_circle_outline,
                         ),
                         color: m.available ? Colors.green : Colors.grey,
+                        onPressed: () => _guarded(
+                          () =>
+                              doc.reference.update({'available': !m.available}),
+                          'Availability update',
+                        ),
+                      ),
+                      // NEW: edit in place — same doc id, so past orders'
+                      // "Order these again" links keep working.
+                      IconButton(
+                        tooltip: 'Edit',
+                        icon: const Icon(Icons.edit_outlined),
+                        color: espresso,
                         onPressed: () =>
-                            doc.reference.update({'available': !m.available}),
+                            _showItemSheet(existing: m, docId: doc.id),
                       ),
                       IconButton(
                         tooltip: 'Delete',
                         icon: const Icon(Icons.delete_outline),
                         color: Colors.red,
-                        onPressed: () => doc.reference.delete(),
+                        onPressed: () => _deleteWithUndo(doc, m),
                       ),
                     ],
                   ),
@@ -123,9 +137,31 @@ class _MenuManagerScreenState extends State<MenuManagerScreen> {
     );
   }
 
-  // FIX: seeding with fixed ids ('esp', 'lat', …) is idempotent — a double
-  // tap or a re-seed after wiping the menu can never create duplicates, and
-  // the ids also survive across emulator/cloud reseeds.
+  // NEW (B8): delete used to be instant and unrecoverable — one stray tap
+  // killed a live item mid-service. UNDO re-sets the SAME doc id.
+  Future<void> _deleteWithUndo(QueryDocumentSnapshot doc, MenuItem m) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final backup = m.toMap();
+    final ref = doc.reference;
+    try {
+      await ref.delete();
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text('Delete failed: $e')));
+      return;
+    }
+    if (!mounted) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('${m.name} deleted.'),
+        action: SnackBarAction(
+          label: 'UNDO',
+          onPressed: () => _guarded(() => ref.set(backup), 'Restore'),
+        ),
+      ),
+    );
+  }
+
   Future<void> _seed() async {
     if (_seeding) return;
     setState(() => _seeding = true);
@@ -136,39 +172,83 @@ class _MenuManagerScreenState extends State<MenuManagerScreen> {
         batch.set(coll.doc(m.id), m.toMap());
       }
       await batch.commit();
+    } catch (e) {
+      // FIX: seed errors used to escape as unhandled async errors.
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not seed menu: $e')));
+      }
     } finally {
       if (mounted) setState(() => _seeding = false);
     }
   }
 
-  void _showAddSheet(BuildContext context) {
+  void _showItemSheet({MenuItem? existing, String? docId}) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => _AddItemSheet(categories: _categories),
+      builder: (ctx) =>
+          _ItemSheet(categories: _categories, existing: existing, docId: docId),
     );
   }
 }
 
-// FIX: the old sheet was built inline in a StatelessWidget — its four
-// TextEditingControllers were never disposed (a small leak every time the
-// sheet was opened) and nothing validated the input: an empty name or an
-// unparsable price was saved silently (0.00 items, blank rows).
-class _AddItemSheet extends StatefulWidget {
+const List<String> _emojiChoices = [
+  '☕',
+  '🍵',
+  '🥤',
+  '🧃',
+  '🥐',
+  '🥖',
+  '🥑',
+  '🥪',
+  '🥞',
+  '🧇',
+  '🍰',
+  '🍪',
+  '🍫',
+  '🥗',
+  '🍟',
+  '🌶️',
+  '🍋',
+  '🥥',
+  '🍓',
+  '🍺',
+];
+
+// Was _AddItemSheet. Now doubles as the EDIT sheet: pass [existing] + [docId]
+// to update in place; omit both to add. Controllers are seeded from the item.
+class _ItemSheet extends StatefulWidget {
   final List<String> categories;
-  const _AddItemSheet({required this.categories});
+  final MenuItem? existing;
+  final String? docId;
+  const _ItemSheet({required this.categories, this.existing, this.docId});
 
   @override
-  State<_AddItemSheet> createState() => _AddItemScreenState();
+  State<_ItemSheet> createState() => _ItemSheetState();
 }
 
-class _AddItemScreenState extends State<_AddItemSheet> {
-  final _name = TextEditingController();
-  final _price = TextEditingController();
-  final _emoji = TextEditingController(text: '🍽️');
-  final _category = TextEditingController(text: 'Food');
+class _ItemSheetState extends State<_ItemSheet> {
+  late final TextEditingController _name = TextEditingController(
+    text: widget.existing?.name ?? '',
+  );
+  late final TextEditingController _price = TextEditingController(
+    text: widget.existing == null
+        ? ''
+        : widget.existing!.price.toStringAsFixed(2),
+  );
+  late final TextEditingController _emoji = TextEditingController(
+    text: widget.existing?.emoji ?? '🍽️',
+  );
+  late final TextEditingController _category = TextEditingController(
+    text: widget.existing?.category ?? 'Food',
+  );
+
   String? _err;
   bool _saving = false;
+
+  bool get _isEdit => widget.docId != null;
 
   @override
   void dispose() {
@@ -182,9 +262,6 @@ class _AddItemScreenState extends State<_AddItemSheet> {
   Future<void> _save() async {
     final name = _name.text.trim();
     final price = double.tryParse(_price.text.trim());
-
-    // Match the typed category against an existing one case-insensitively so
-    // "food" can never fork the customer's category chips into "Food"/"food".
     var category = _category.text.trim();
     if (category.isEmpty) category = 'Other';
     for (final c in widget.categories) {
@@ -199,8 +276,10 @@ class _AddItemScreenState extends State<_AddItemSheet> {
       setState(() => _err = 'Give the item a name.');
       return;
     }
-    if (price == null || price < 0) {
-      setState(() => _err = 'Enter a valid price, e.g. 4.50');
+    // FIX: cap matches cart validation AND firestore.rules (<= 10000) —
+    // an ₹11000 item used to save fine but could never be ordered.
+    if (price == null || price < 0 || price > 10000) {
+      setState(() => _err = 'Enter a price between 0 and 10000, e.g. 180.00');
       return;
     }
 
@@ -209,17 +288,23 @@ class _AddItemScreenState extends State<_AddItemSheet> {
       _err = null;
     });
     try {
-      await FirebaseFirestore.instance.collection('menu').add({
+      // Rules require ALL five keys on update too (hasAll), so the edit
+      // payload carries `available` from the existing item.
+      final data = {
         'name': name,
         'emoji': emoji,
         'price': price,
         'category': category,
-        'available': true,
-      });
+        'available': _isEdit ? widget.existing!.available : true,
+      };
+      final coll = FirebaseFirestore.instance.collection('menu');
+      if (_isEdit) {
+        await coll.doc(widget.docId).update(data);
+      } else {
+        await coll.add(data);
+      }
       if (mounted) Navigator.pop(context);
     } catch (e) {
-      // FIX: a failed write used to leave the button looking dead with no
-      // explanation.
       if (mounted) {
         setState(() {
           _saving = false;
@@ -242,22 +327,32 @@ class _AddItemScreenState extends State<_AddItemSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('New menu item', style: Theme.of(context).textTheme.titleLarge),
+          Text(
+            _isEdit ? 'Edit ${widget.existing!.name}' : 'New menu item',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
           const SizedBox(height: 12),
           TextField(
             controller: _name,
             autofocus: true,
-            decoration: const InputDecoration(labelText: 'Name'),
+            maxLength: 60,
+            decoration: const InputDecoration(
+              labelText: 'Name',
+              counterText: '',
+            ),
           ),
           const SizedBox(height: 10),
           TextField(
             controller: _price,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            // Only digits and dots can be typed; "4,50" / "4.5O" typos die here.
+            maxLength: 10,
             inputFormatters: [
               FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
             ],
-            decoration: const InputDecoration(labelText: 'Price (e.g. 4.50)'),
+            decoration: const InputDecoration(
+              labelText: 'Price (e.g. 180.00)',
+              counterText: '',
+            ),
           ),
           const SizedBox(height: 10),
           Row(
@@ -265,7 +360,7 @@ class _AddItemScreenState extends State<_AddItemSheet> {
               Expanded(
                 child: TextField(
                   controller: _emoji,
-                  maxLength: 4,
+                  maxLength: 8,
                   decoration: const InputDecoration(
                     labelText: 'Emoji',
                     counterText: '',
@@ -276,8 +371,10 @@ class _AddItemScreenState extends State<_AddItemSheet> {
               Expanded(
                 child: TextField(
                   controller: _category,
+                  maxLength: 40,
                   decoration: InputDecoration(
                     labelText: 'Category',
+                    counterText: '',
                     helperText: widget.categories.isEmpty
                         ? null
                         : 'Existing: ${widget.categories.join(', ')}',
@@ -285,6 +382,32 @@ class _AddItemScreenState extends State<_AddItemSheet> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 40,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                for (final e in _emojiChoices)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: InkWell(
+                      onTap: () => setState(() => _emoji.text = e),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        width: 40,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF6EADD),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(e, style: const TextStyle(fontSize: 22)),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
           if (_err != null) ...[
             const SizedBox(height: 10),
@@ -298,10 +421,11 @@ class _AddItemScreenState extends State<_AddItemSheet> {
             ),
           ],
           const SizedBox(height: 16),
-          // Disabled while saving — no accidental double writes.
           FilledButton(
             onPressed: _saving ? null : _save,
-            child: Text(_saving ? 'Saving…' : 'Save item'),
+            child: Text(
+              _saving ? 'Saving…' : (_isEdit ? 'Save changes' : 'Save item'),
+            ),
           ),
         ],
       ),

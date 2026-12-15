@@ -139,17 +139,15 @@ class Cart extends ChangeNotifier {
   }
 
   /// Removes unavailable or missing catalog items and returns their IDs.
-  List pruneUnavailable() {
+  List<String> pruneUnavailable() {
     ensureScopedToCurrentSession();
-    final removed = [];
-    final keys = List.from(_items.keys);
+    final removed = <String>[];
+    final keys = List<String>.from(_items.keys);
     for (final id in keys) {
       final menuItem = catalog[id];
-      if (menuItem != null && !menuItem.available) {
-        _items.remove(id);
-        _itemNotes.remove(id);
-        removed.add(id);
-      } else if ((_items[id] ?? 0) <= 0) {
+      // FIX (B2): `menuItem == null` (doc deleted from /menu) used to slip
+      // through — ghost quantity in the pill, dead-end at checkout.
+      if (menuItem == null || !menuItem.available || (_items[id] ?? 0) <= 0) {
         _items.remove(id);
         _itemNotes.remove(id);
         removed.add(id);

@@ -6,13 +6,16 @@ class PaymentResult {
 }
 
 class MockPaymentService {
-  Future<PaymentResult> payDeposit(
-    double amount, {
-    bool simulateFailure = false,
-  }) async {
+  /// DEMO CONTROL: long-press the "Pay now" tile in the review sheet to arm
+  /// a one-shot decline. Resets after firing, so the retry succeeds —
+  /// lets you demonstrate the failure path live without a settings screen.
+  static bool failNextPayment = false;
+
+  Future<PaymentResult> payDeposit(double amount) async {
     await Future.delayed(const Duration(seconds: 2));
-    if (simulateFailure) {
-      return const PaymentResult(false, '', 'Card declined by issuer.');
+    if (failNextPayment) {
+      failNextPayment = false; // one-shot: the retry goes through
+      return const PaymentResult(false, '', 'Card declined by issuer (demo).');
     }
     return PaymentResult(
       true,
